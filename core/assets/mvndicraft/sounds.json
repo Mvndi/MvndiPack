@@ -433,6 +433,11 @@
       }
     ]
   },
+  "siege.organ_gun.shoot": {
+    "sounds": [
+      "mvndicraft:siege/organ_gun/shoot"
+    ]
+  },
   "siege.greek_fire.end": {
     "sounds": [
       {
