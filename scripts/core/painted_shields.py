@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
+import bisect
 import json
+import math
 import struct
 import sys
 import zlib
@@ -21,9 +23,10 @@ SHAPES = {
     "berber": {"model": "shields/berber/plain", "threshold": 1007},
     "great_pavise": {"model": "shields/great_pavise/plain", "threshold": 1008},
 }
-COLS = 32
+MAX_COLS = 32
 MAX_ROWS = 64
 BACKING = 0.01
+EPSILON = 1e-6
 
 PIXEL_TEXTURE = "mvndicraft:shields/painted/white"
 
@@ -154,13 +157,162 @@ def face_coverage(f, x0, x1, y0, y1):
     return coverage(alpha, min(ua, ub), max(ua, ub), min(va, vb), max(va, vb)) * (ax1 - ax0) * (ay1 - ay0)
 
 
-def grid(width, height):
-    cols = COLS
-    rows = round(cols * height / width)
-    if rows > MAX_ROWS:
-        rows = MAX_ROWS
-        cols = round(rows * width / height)
-    return cols, rows
+def lattice(start, length, uv_a, uv_b, texels, lo, hi, split):
+    step = length / (abs(uv_b - uv_a) / 16 * texels) / split
+    edge = uv_a / 16 * texels * split * (1 if uv_b > uv_a else -1)
+    phase = (-edge) % 1.0
+    first = math.floor((lo - start) / step - phase + EPSILON)
+    last = math.ceil((hi - start) / step - phase - EPSILON)
+    return [start + (n + phase) * step for n in range(first, last + 1)]
+
+
+def texel_lattices(f, split):
+    u0, v0, u1, v1 = f["uv"]
+    tex_h, tex_w = len(f["alpha"]), len(f["alpha"][0])
+    xs = lattice(f["x0"], f["x1"] - f["x0"], u0, u1, tex_w, f["x0"], f["x1"], split)
+    ys = lattice(-f["y1"], f["y1"] - f["y0"], v0, v1, tex_h, -f["y1"], -f["y0"], split)
+    xs = sorted({min(max(x, f["x0"]), f["x1"]) for x in xs})
+    ys = sorted({min(max(-y, f["y0"]), f["y1"]) for y in ys}, reverse=True)
+    return xs, ys
+
+
+def texel_size(f):
+    u0, v0, u1, v1 = f["uv"]
+    tex_w = len(f["alpha"][0])
+    return (f["x1"] - f["x0"]) / (abs(u1 - u0) / 16 * tex_w)
+
+
+def pieces(faces, xs, ys):
+    cell_w = (xs[-1] - xs[0]) / (len(xs) - 1)
+    found = []
+    for f in faces:
+        split = max(1, round(texel_size(f) / cell_w))
+        fxs, fys = texel_lattices(f, split)
+        for j in range(len(fys) - 1):
+            py1, py0 = fys[j], fys[j + 1]
+            if py1 - py0 < EPSILON:
+                continue
+            for i in range(len(fxs) - 1):
+                px0, px1 = fxs[i], fxs[i + 1]
+                if px1 - px0 < EPSILON:
+                    continue
+                if face_coverage(f, px0, px1, py0, py1) <= 0.5 * (px1 - px0) * (py1 - py0):
+                    continue
+                if any(g["z"] > f["z"] and g["x0"] <= px0 and px1 <= g["x1"] and g["y0"] <= py0 and py1 <= g["y1"]
+                       for g in faces):
+                    continue
+                mx, my = (px0 + px1) / 2, (py0 + py1) / 2
+                col = bisect.bisect_right(xs, mx) - 1
+                row = len(ys) - 1 - bisect.bisect_left(ys[::-1], my)
+                if not (0 <= col < len(xs) - 1 and 0 <= row < len(ys) - 1):
+                    continue
+                found.append((col, row, f, px0, px1, py0, py1))
+    return found
+
+
+def grid(faces):
+    main = max(faces, key=lambda f: (f["x1"] - f["x0"]) * (f["y1"] - f["y0"]))
+    u0, v0, u1, v1 = main["uv"]
+    tex_h, tex_w = len(main["alpha"]), len(main["alpha"][0])
+    lo_x, hi_x = min(f["x0"] for f in faces), max(f["x1"] for f in faces)
+    lo_y, hi_y = min(f["y0"] for f in faces), max(f["y1"] for f in faces)
+    best = None
+    for split in range(1, 9):
+        xs = lattice(main["x0"], main["x1"] - main["x0"], u0, u1, tex_w, lo_x - 1, hi_x + 1, split)
+        ys = lattice(-main["y1"], main["y1"] - main["y0"], v0, v1, tex_h, -hi_y - 1, -lo_y + 1, split)
+        ys = [-y for y in ys]
+        found = pieces(faces, xs, ys)
+        if not found:
+            continue
+        cols = sorted({p[0] for p in found})
+        rows = sorted({p[1] for p in found})
+        xs, ys = xs[cols[0]:cols[-1] + 2], ys[rows[0]:rows[-1] + 2]
+        if len(xs) - 1 > MAX_COLS or len(ys) - 1 > MAX_ROWS:
+            break
+        best = (xs, ys, [(c - cols[0], r - rows[0], *rest) for c, r, *rest in found])
+    if best is None:
+        raise SystemExit("no paint grid fits")
+    return best
+
+
+def cell_at(xs, ys, cells, x, y):
+    col = min(max(bisect.bisect_right(xs, x) - 1, 0), len(xs) - 2)
+    row = min(max(len(ys) - 1 - bisect.bisect_left(ys[::-1], y), 0), len(ys) - 2)
+    if (col, row) in cells:
+        return col, row
+    return min(cells, key=lambda c: ((xs[c[0]] + xs[c[0] + 1]) / 2 - x) ** 2 + ((ys[c[1]] + ys[c[1] + 1]) / 2 - y) ** 2)
+
+
+def paint_face(side, col, row, cols):
+    return {side: {"uv": [0, 0, 16, 16], "texture": "#paint", "tintindex": row * cols + col}}
+
+
+def raised_sides(faces, xs, ys, cells, cols):
+    main = max(faces, key=lambda f: (f["x1"] - f["x0"]) * (f["y1"] - f["y0"]))
+    covered = {}
+    added = []
+    for f in faces:
+        e = f["element"]
+        if f is main or e["from"][2] < main["z"] - 0.05:
+            continue
+        texture = e["faces"]["south"]["texture"]
+        z0, z1 = e["from"][2], f["z"]
+        sides = [side for side in ("east", "west", "up", "down")
+                 if side in e["faces"] and e["faces"][side]["texture"] == texture]
+        covered[id(e)] = sides
+        for side in sides:
+            vertical = side in ("east", "west")
+            edge = {"east": f["x1"], "west": f["x0"], "up": f["y1"], "down": f["y0"]}[side]
+            inward = {"east": -EPSILON, "west": EPSILON, "up": -EPSILON, "down": EPSILON}[side]
+            if vertical:
+                spans = [(max(f["y0"], ys[r + 1]), min(f["y1"], ys[r])) for r in range(len(ys) - 1)]
+            else:
+                spans = [(max(f["x0"], xs[c]), min(f["x1"], xs[c + 1])) for c in range(len(xs) - 1)]
+            for a, b in spans:
+                if b - a < EPSILON:
+                    continue
+                mid = (a + b) / 2
+                col, row = cell_at(xs, ys, cells, edge + inward, mid) if vertical else cell_at(xs, ys, cells, mid, edge + inward)
+                if vertical:
+                    start, end = [edge, a, z0], [edge, b, z1]
+                else:
+                    start, end = [a, edge, z0], [b, edge, z1]
+                added.append({"from": [round(v, 4) for v in start], "to": [round(v, 4) for v in end],
+                              "faces": paint_face(side, col, row, cols)})
+    return covered, added
+
+
+def tilted_caps(plain, faces, xs, ys, cells, cols):
+    texture = faces[0]["element"]["faces"]["south"]["texture"]
+    lo_x, hi_x = min(f["x0"] for f in faces), max(f["x1"] for f in faces)
+    replaced = set()
+    added = []
+    for e in plain["elements"]:
+        rotation = e.get("rotation", {})
+        if not rotation.get("angle") or rotation.get("axis") != "x" or not e["faces"]:
+            continue
+        if any(face["texture"] != texture for face in e["faces"].values()):
+            continue
+        x0, x1 = e["from"][0], e["to"][0]
+        if x0 < lo_x or x1 > hi_x:
+            continue
+        oy = rotation["origin"][1]
+        cy = (e["from"][1] + e["to"][1]) / 2
+        y = oy + (cy - oy) * math.cos(math.radians(rotation["angle"]))
+        replaced.add(id(e))
+        for c in range(len(xs) - 1):
+            a, b = max(x0, xs[c]), min(x1, xs[c + 1])
+            if b - a < EPSILON:
+                continue
+            col, row = cell_at(xs, ys, cells, (a + b) / 2, y)
+            strip = {}
+            for side in e["faces"]:
+                if side == "west" and a > x0 + EPSILON or side == "east" and b < x1 - EPSILON:
+                    continue
+                strip.update(paint_face(side, col, row, cols))
+            added.append({"from": [round(a, 4), e["from"][1], e["from"][2]], "to": [round(b, 4), e["to"][1], e["to"][2]],
+                          "rotation": rotation, "faces": strip})
+    return replaced, added
 
 
 def generate(shape, spec, mask_dir):
@@ -168,35 +320,24 @@ def generate(shape, spec, mask_dir):
     plain = json.loads(plain_path.read_text(encoding="utf-8"))
     blocking = json.loads((MODELS / (spec["model"] + "_blocking.json")).read_text(encoding="utf-8"))
     faces = front_faces(plain)
-    x0 = min(f["x0"] for f in faces)
-    y0 = min(f["y0"] for f in faces)
-    x1 = max(f["x1"] for f in faces)
-    y1 = max(f["y1"] for f in faces)
-    for _ in range(4):
-        cols, rows = grid(x1 - x0, y1 - y0)
-        cell_w = (x1 - x0) / cols
-        cell_h = (y1 - y0) / rows
-
-        def bounds(col, row):
-            return x0 + col * cell_w, x0 + (col + 1) * cell_w, y1 - (row + 1) * cell_h, y1 - row * cell_h
-
-        covered = [[sum(face_coverage(f, *bounds(col, row)) for f in faces) > 0.5 * cell_w * cell_h
-                    for col in range(cols)] for row in range(rows)]
-        keep = [[covered[r][c] and covered[r][cols - 1 - c] for c in range(cols)] for r in range(rows)]
-        used_rows = [r for r in range(rows) if any(keep[r])]
-        used_cols = [c for c in range(cols) if any(keep[r][c] for r in range(rows))]
-        if len(used_rows) == rows and len(used_cols) == cols:
-            break
-        x0, x1 = x0 + used_cols[0] * cell_w, x0 + (used_cols[-1] + 1) * cell_w
-        y0, y1 = y1 - (used_rows[-1] + 1) * cell_h, y1 - used_rows[0] * cell_h
-    else:
-        raise SystemExit(f"{shape}: the paint grid would not settle")
+    xs, ys, found = grid(faces)
+    cols, rows = len(xs) - 1, len(ys) - 1
     spec["cols"], spec["rows"] = cols, rows
+
+    cells = {}
+    for col, row, f, *_ in found:
+        cells.setdefault((col, row), []).append(f)
+    covered, sides = raised_sides(faces, xs, ys, cells, cols)
+    replaced, caps = tilted_caps(plain, faces, xs, ys, cells, cols)
 
     painted = {id(f["element"]) for f in faces}
     elements = []
     for e in plain["elements"]:
+        if id(e) in replaced:
+            continue
         copy = json.loads(json.dumps(e))
+        for side in covered.get(id(e), ()):
+            copy["faces"].pop(side, None)
         if id(e) in painted:
             if copy["to"][2] - copy["from"][2] > 2 * BACKING:
                 copy["to"][2] = round(copy["to"][2] - BACKING, 4)
@@ -204,31 +345,16 @@ def generate(shape, spec, mask_dir):
                 copy["faces"].pop("south", None)
         if copy["faces"]:
             elements.append(copy)
-    pixels = 0
-    mask = []
-    for row in range(rows):
-        line = ""
-        for col in range(cols):
-            cx0, cx1, cy0, cy1 = bounds(col, row)
-            if not keep[row][col]:
-                line += "."
-                continue
-            line += "#"
-            for f in faces:
-                px0, px1 = max(cx0, f["x0"]), min(cx1, f["x1"])
-                py0, py1 = max(cy0, f["y0"]), min(cy1, f["y1"])
-                if px1 - px0 < 1e-6 or py1 - py0 < 1e-6:
-                    continue
-                if any(g["z"] > f["z"] and g["x0"] <= px0 and px1 <= g["x1"] and g["y0"] <= py0 and py1 <= g["y1"]
-                       for g in faces):
-                    continue
-                elements.append({
-                    "from": [round(px0, 4), round(py0, 4), f["z"]],
-                    "to": [round(px1, 4), round(py1, 4), f["z"]],
-                    "faces": {"south": {"uv": [0, 0, 16, 16], "texture": "#paint", "tintindex": row * cols + col}},
-                })
-            pixels += 1
-        mask.append(line)
+    elements.extend(sides)
+    elements.extend(caps)
+    for col, row, f, px0, px1, py0, py1 in found:
+        elements.append({
+            "from": [round(px0, 4), round(py0, 4), f["z"]],
+            "to": [round(px1, 4), round(py1, 4), f["z"]],
+            "faces": {"south": {"uv": [0, 0, 16, 16], "texture": "#paint", "tintindex": row * cols + col}},
+        })
+    pixels = len(cells)
+    mask = ["".join("#" if (col, row) in cells else "." for col in range(cols)) for row in range(rows)]
     if mask_dir is not None:
         mask_dir.mkdir(parents=True, exist_ok=True)
         (mask_dir / f"{shape}.mask").write_text("\n".join(mask) + "\n", encoding="utf-8")
@@ -245,7 +371,8 @@ def generate(shape, spec, mask_dir):
     painted_blocking = {"parent": f"mvndicraft:shields/painted/{shape}", "display": blocking.get("display", {})}
     (out / f"{shape}_blocking.json").write_text(json.dumps(painted_blocking, indent=2), encoding="utf-8")
     symmetric = all(line == line[::-1] for line in mask)
-    print(f"{shape}: {cols}x{rows} grid, {pixels} pixels, threshold {spec['threshold']}"
+    print(f"{shape}: {cols}x{rows} grid, {pixels} pixels, {len(found)} paint pieces, {len(sides)} raised sides, "
+          f"{len(caps)} tilted strips, threshold {spec['threshold']}"
           + ("" if symmetric else " (outline not left-right symmetric)"))
     if not all(c == "#" or c == "." for c in "".join(mask)) or pixels == 0:
         raise SystemExit(f"{shape}: empty or broken mask")
