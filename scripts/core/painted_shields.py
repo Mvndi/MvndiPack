@@ -21,7 +21,9 @@ SHAPES = {
     "berber": {"model": "shields/berber/plain", "threshold": 1007},
     "great_pavise": {"model": "shields/great_pavise/plain", "threshold": 1008},
 }
-COLS = 16
+COLS = 32
+MAX_ROWS = 64
+BACKING = 0.01
 
 PIXEL_TEXTURE = "mvndicraft:shields/painted/white"
 
@@ -120,52 +122,111 @@ def write_white_texture():
     path.write_bytes(png)
 
 
+def front_faces(plain):
+    flat = [e for e in plain["elements"] if "south" in e["faces"] and not e.get("rotation", {}).get("angle")]
+    main = max(flat, key=lambda e: (e["to"][0] - e["from"][0]) * (e["to"][1] - e["from"][1]))
+    texture = main["faces"]["south"]["texture"]
+    faces = []
+    for e in flat:
+        face = e["faces"]["south"]
+        if face["texture"] != texture or e["to"][2] < main["from"][2]:
+            continue
+        u0, v0, u1, v1 = face["uv"]
+        alpha = read_png_alpha(texture_path(face["texture"], plain["textures"]))
+        faces.append({"element": e, "x0": e["from"][0], "y0": e["from"][1], "x1": e["to"][0], "y1": e["to"][1],
+                      "z": e["to"][2], "uv": (u0, v0, u1, v1), "alpha": alpha})
+    return faces
+
+
+def face_coverage(f, x0, x1, y0, y1):
+    ax0, ax1 = max(x0, f["x0"]), min(x1, f["x1"])
+    ay0, ay1 = max(y0, f["y0"]), min(y1, f["y1"])
+    if ax1 <= ax0 or ay1 <= ay0:
+        return 0.0
+    alpha = f["alpha"]
+    tex_h, tex_w = len(alpha), len(alpha[0])
+    u0, v0, u1, v1 = f["uv"]
+    w, h = f["x1"] - f["x0"], f["y1"] - f["y0"]
+    ua = (u0 + (ax0 - f["x0"]) / w * (u1 - u0)) / 16 * tex_w
+    ub = (u0 + (ax1 - f["x0"]) / w * (u1 - u0)) / 16 * tex_w
+    va = (v0 + (f["y1"] - ay1) / h * (v1 - v0)) / 16 * tex_h
+    vb = (v0 + (f["y1"] - ay0) / h * (v1 - v0)) / 16 * tex_h
+    return coverage(alpha, min(ua, ub), max(ua, ub), min(va, vb), max(va, vb)) * (ax1 - ax0) * (ay1 - ay0)
+
+
+def grid(width, height):
+    cols = COLS
+    rows = round(cols * height / width)
+    if rows > MAX_ROWS:
+        rows = MAX_ROWS
+        cols = round(rows * width / height)
+    return cols, rows
+
+
 def generate(shape, spec, mask_dir):
     plain_path = MODELS / (spec["model"] + ".json")
     plain = json.loads(plain_path.read_text(encoding="utf-8"))
     blocking = json.loads((MODELS / (spec["model"] + "_blocking.json")).read_text(encoding="utf-8"))
-    front = max((e for e in plain["elements"] if "south" in e["faces"] and not e.get("rotation", {}).get("angle")),
-                key=lambda e: (e["to"][0] - e["from"][0]) * (e["to"][1] - e["from"][1]))
-    x0, y0 = front["from"][0], front["from"][1]
-    x1, y1 = front["to"][0], front["to"][1]
-    z = max(e["to"][2] for e in plain["elements"]
-            if e["from"][:2] == front["from"][:2] and e["to"][:2] == front["to"][:2])
-    cols = COLS
-    rows = round(COLS * (y1 - y0) / (x1 - x0))
-    spec["cols"], spec["rows"] = cols, rows
-    cell_w = (x1 - x0) / cols
-    cell_h = (y1 - y0) / rows
-    face = front["faces"]["south"]
-    u0, v0, u1, v1 = face["uv"]
-    alpha = read_png_alpha(texture_path(face["texture"], plain["textures"]))
-    tex_h, tex_w = len(alpha), len(alpha[0])
+    faces = front_faces(plain)
+    x0 = min(f["x0"] for f in faces)
+    y0 = min(f["y0"] for f in faces)
+    x1 = max(f["x1"] for f in faces)
+    y1 = max(f["y1"] for f in faces)
+    for _ in range(4):
+        cols, rows = grid(x1 - x0, y1 - y0)
+        cell_w = (x1 - x0) / cols
+        cell_h = (y1 - y0) / rows
 
+        def bounds(col, row):
+            return x0 + col * cell_w, x0 + (col + 1) * cell_w, y1 - (row + 1) * cell_h, y1 - row * cell_h
+
+        covered = [[sum(face_coverage(f, *bounds(col, row)) for f in faces) > 0.5 * cell_w * cell_h
+                    for col in range(cols)] for row in range(rows)]
+        keep = [[covered[r][c] and covered[r][cols - 1 - c] for c in range(cols)] for r in range(rows)]
+        used_rows = [r for r in range(rows) if any(keep[r])]
+        used_cols = [c for c in range(cols) if any(keep[r][c] for r in range(rows))]
+        if len(used_rows) == rows and len(used_cols) == cols:
+            break
+        x0, x1 = x0 + used_cols[0] * cell_w, x0 + (used_cols[-1] + 1) * cell_w
+        y0, y1 = y1 - (used_rows[-1] + 1) * cell_h, y1 - used_rows[0] * cell_h
+    else:
+        raise SystemExit(f"{shape}: the paint grid would not settle")
+    spec["cols"], spec["rows"] = cols, rows
+
+    painted = {id(f["element"]) for f in faces}
     elements = []
     for e in plain["elements"]:
-        e = json.loads(json.dumps(e))
-        if e["from"][:2] == front["from"][:2] and e["to"][:2] == front["to"][:2]:
-            e["faces"].pop("south", None)
-        elements.append(e)
+        copy = json.loads(json.dumps(e))
+        if id(e) in painted:
+            if copy["to"][2] - copy["from"][2] > 2 * BACKING:
+                copy["to"][2] = round(copy["to"][2] - BACKING, 4)
+            else:
+                copy["faces"].pop("south", None)
+        if copy["faces"]:
+            elements.append(copy)
     pixels = 0
     mask = []
     for row in range(rows):
         line = ""
         for col in range(cols):
-            ua = (u0 + col / cols * (u1 - u0)) / 16 * tex_w
-            ub = (u0 + (col + 1) / cols * (u1 - u0)) / 16 * tex_w
-            va = (v0 + row / rows * (v1 - v0)) / 16 * tex_h
-            vb = (v0 + (row + 1) / rows * (v1 - v0)) / 16 * tex_h
-            if coverage(alpha, min(ua, ub), max(ua, ub), min(va, vb), max(va, vb)) <= 0.5:
+            cx0, cx1, cy0, cy1 = bounds(col, row)
+            if not keep[row][col]:
                 line += "."
                 continue
             line += "#"
-            x = round(x0 + col * cell_w, 4)
-            y = round(y1 - (row + 1) * cell_h, 4)
-            elements.append({
-                "from": [x, y, z],
-                "to": [round(x + cell_w, 4), round(y + cell_h, 4), z],
-                "faces": {"south": {"uv": [0, 0, 16, 16], "texture": "#paint", "tintindex": row * cols + col}},
-            })
+            for f in faces:
+                px0, px1 = max(cx0, f["x0"]), min(cx1, f["x1"])
+                py0, py1 = max(cy0, f["y0"]), min(cy1, f["y1"])
+                if px1 - px0 < 1e-6 or py1 - py0 < 1e-6:
+                    continue
+                if any(g["z"] > f["z"] and g["x0"] <= px0 and px1 <= g["x1"] and g["y0"] <= py0 and py1 <= g["y1"]
+                       for g in faces):
+                    continue
+                elements.append({
+                    "from": [round(px0, 4), round(py0, 4), f["z"]],
+                    "to": [round(px1, 4), round(py1, 4), f["z"]],
+                    "faces": {"south": {"uv": [0, 0, 16, 16], "texture": "#paint", "tintindex": row * cols + col}},
+                })
             pixels += 1
         mask.append(line)
     if mask_dir is not None:
