@@ -1,0 +1,26 @@
+{
+  "format_version": "1.21.11",
+  "credit": "Made with Blockbench",
+  "texture_size": [
+    32,
+    32
+  ],
+  "textures": {
+    "3": "mvndicraft:siege/block/organ"
+  },
+  "elements": [
+    {
+      "from": [6.44636, 12.22085, -12.675],
+      "to": [7.44636, 13.22085, -3.97542],
+      "rotation": {"x": -14.4328, "y": -13.9954, "z": 46.7808, "origin": [13.71472, 18.075, 5.725]},
+      "faces": {
+        "north": {"uv": [10, 7.5, 9.5, 8], "texture": "#3"},
+        "east": {"uv": [0, 8, 4.52479, 8.5], "rotation": 180, "texture": "#3"},
+        "south": {"uv": [10, 7.5, 9.5, 8], "texture": "#3"},
+        "west": {"uv": [4.52479, 6.5, 0, 7], "rotation": 180, "texture": "#3"},
+        "up": {"uv": [0, 7.5, 4.52479, 7], "rotation": 90, "texture": "#3"},
+        "down": {"uv": [4.52479, 8, 0, 7.5], "rotation": 90, "texture": "#3"}
+      }
+    }
+  ]
+}
