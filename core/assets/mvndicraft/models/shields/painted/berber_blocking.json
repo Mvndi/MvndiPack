@@ -1,0 +1,119 @@
+{
+  "parent": "mvndicraft:shields/painted/berber",
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [
+        -134.58,
+        20.36,
+        -177.33
+      ],
+      "translation": [
+        1.75,
+        -2,
+        -4.5
+      ],
+      "scale": [
+        1.25,
+        1.25,
+        1.25
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        -134.58,
+        20.36,
+        -177.33
+      ],
+      "translation": [
+        1.75,
+        -2,
+        -4.5
+      ],
+      "scale": [
+        1.25,
+        1.25,
+        1.25
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        5,
+        -180,
+        -12
+      ],
+      "translation": [
+        0.5,
+        -7.25,
+        -4
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.1
+      ]
+    },
+    "firstperson_lefthand": {
+      "rotation": [
+        9,
+        -180,
+        7
+      ],
+      "translation": [
+        0.5,
+        -9,
+        -3
+      ],
+      "scale": [
+        1.5,
+        1.5,
+        1.1
+      ]
+    },
+    "ground": {
+      "translation": [
+        0,
+        2,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        0.5
+      ]
+    },
+    "gui": {
+      "rotation": [
+        15,
+        -25,
+        -5
+      ],
+      "translation": [
+        0,
+        -0.5,
+        -10
+      ],
+      "scale": [
+        0.77773,
+        0.77773,
+        0.77773
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        0,
+        -180,
+        0
+      ],
+      "translation": [
+        0,
+        0,
+        -1
+      ],
+      "scale": [
+        2.5,
+        2.5,
+        2
+      ]
+    }
+  }
+}
