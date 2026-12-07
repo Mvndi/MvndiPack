@@ -3,11 +3,11 @@
 	"credit": "Made with Blockbench",
 	"texture_size": [32, 32],
 	"textures": {
-		"2": "mvndicraft:armor/helms/spoletobascchain_helmp_regular",
+		"2": "mvndicraft:armor/helms/big_chain_coif_variant2fix",
 		"4": "mvndicraft:armor/helms/spoletobascface_helmp_regular",
 		"12": "mvndicraft:armor/helms/spoletobascsides_helm_regular",
 		"3": "mvndicraft:armor/helms/spoletobascgryffon_helm_regular",
-		"particle": "mvndicraft:armor/helms/spoletobascchain_helmp_regular"
+		"particle": "mvndicraft:armor/helms/big_chain_coif_variant2fix"
 	},
 	"elements": [
 		{

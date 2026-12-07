@@ -2,10 +2,10 @@
 	"format_version": "1.21.11",
 	"credit": "Made with Blockbench",
 	"textures": {
-		"1": "mvndicraft:armor/helms/b_lykovo3fix",
-		"3": "mvndicraft:armor/helms/lykovochainmail",
-		"67": "mvndicraft:armor/helms/lykovo3topfix",
-		"particle": "mvndicraft:armor/helms/lykovochainmail"
+		"1": "mvndicraft:armor/helms/b_lykovo32",
+		"3": "mvndicraft:armor/helms/chainmailremasterunderhelmet",
+		"67": "mvndicraft:armor/helms/lykovo3top",
+		"particle": "mvndicraft:armor/helms/chainmailremasterunderhelmet"
 	},
 	"elements": [
 		{
@@ -170,10 +170,10 @@
 			"faces": {
 				"north": {"uv": [4, 4, 8, 8], "texture": "#3"},
 				"east": {"uv": [0, 4, 4, 8], "texture": "#3"},
-				"south": {"uv": [12, 4, 16, 8], "texture": "#3"},
+				"south": {"uv": [8, 4, 12, 8], "texture": "#3"},
 				"west": {"uv": [8, 4, 12, 8], "texture": "#3"},
 				"up": {"uv": [4, 4, 8, 0], "rotation": 180, "texture": "#3"},
-				"down": {"uv": [4, 8, 8, 12], "texture": "#3"}
+				"down": {"uv": [0, 4, 4, 8], "texture": "#3"}
 			}
 		},
 		{
